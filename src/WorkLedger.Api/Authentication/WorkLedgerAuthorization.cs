@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
+using System.Security.Claims;
+using WorkLedger.Core.Entities;
 
 namespace WorkLedger.Api.Authentication;
 
@@ -16,6 +18,20 @@ public static class WorkLedgerAuthorization
     public const string Write = "WorkLedger.Write";
     public const string Transition = "WorkLedger.Transition";
     public const string Admin = "WorkLedger.Admin";
+
+    public static bool CanTransitionSubmission(
+        ClaimsPrincipal user, Submission submission, SubmissionStatus target)
+    {
+        if (user.IsInRole(WorkLedgerRoles.Reviewer) || user.IsInRole(WorkLedgerRoles.Admin))
+            return true;
+
+        var actorId = EntraClaims.GetActorUserId(user);
+        return user.IsInRole(WorkLedgerRoles.Writer)
+            && !string.IsNullOrWhiteSpace(actorId)
+            && actorId == submission.CreatedByUserId
+            && submission.Status == SubmissionStatus.Draft
+            && target == SubmissionStatus.Submitted;
+    }
 
     public static void AddPolicies(AuthorizationOptions options)
     {

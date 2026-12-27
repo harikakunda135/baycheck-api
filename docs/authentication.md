@@ -53,7 +53,7 @@ Expected authorization behavior:
 - No token: `401 Unauthorized`.
 - Valid token without a required role: `403 Forbidden`.
 - Reader: can list/read templates and submissions.
-- Writer: can create templates/submissions.
+- Writer: can create templates/submissions and submit their own drafts for review.
 - Reviewer: can transition submissions.
 - Admin: can create a WorkLedger tenant.
 

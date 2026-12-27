@@ -153,7 +153,7 @@ public sealed class SubmissionsController(
     }
 
     [HttpPost("{id:guid}/transition")]
-    [Authorize(Policy = WorkLedgerAuthorization.Transition)]
+    [Authorize(Policy = WorkLedgerAuthorization.Read)]
     public async Task<IActionResult> Transition(
         Guid id,
         TransitionSubmissionRequest req,
@@ -166,6 +166,9 @@ public sealed class SubmissionsController(
         var submission = await db.Submissions.FirstOrDefaultAsync(s => s.Id == id, ct);
         if (submission is null)
             return NotFound();
+
+        if (!WorkLedgerAuthorization.CanTransitionSubmission(User, submission, req.TargetStatus))
+            return Forbid();
 
         var previousStatus = submission.Status;
         SubmissionStateMachine.EnsureValidTransition(previousStatus, req.TargetStatus);

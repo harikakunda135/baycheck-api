@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using WorkLedger.Api.Authentication;
+using WorkLedger.Core.Entities;
 
 namespace WorkLedger.Tests;
 
@@ -83,6 +84,27 @@ public class EntraAuthenticationTests
         var missingTenant = CreatePrincipal(new Claim("roles", WorkLedgerRoles.Admin));
         Assert.False((await authorization.AuthorizeAsync(
             missingTenant, resource: null, WorkLedgerAuthorization.Admin)).Succeeded);
+    }
+
+    [Fact]
+    public void WritersMayOnlySubmitTheirOwnDrafts()
+    {
+        var writer = CreatePrincipal(new Claim("oid", "owner"), new Claim("roles", WorkLedgerRoles.Writer));
+        var submission = new Submission { CreatedByUserId = "owner", PayloadJson = "{}", Status = SubmissionStatus.Draft };
+
+        Assert.True(WorkLedgerAuthorization.CanTransitionSubmission(writer, submission, SubmissionStatus.Submitted));
+        Assert.False(WorkLedgerAuthorization.CanTransitionSubmission(writer, submission, SubmissionStatus.Approved));
+        submission.CreatedByUserId = "another-user";
+        Assert.False(WorkLedgerAuthorization.CanTransitionSubmission(writer, submission, SubmissionStatus.Submitted));
+        submission.CreatedByUserId = "owner";
+        submission.Status = SubmissionStatus.Submitted;
+        Assert.False(WorkLedgerAuthorization.CanTransitionSubmission(writer, submission, SubmissionStatus.InReview));
+
+        var reader = CreatePrincipal(new Claim("oid", "owner"), new Claim("roles", WorkLedgerRoles.Reader));
+        submission.Status = SubmissionStatus.Draft;
+        Assert.False(WorkLedgerAuthorization.CanTransitionSubmission(reader, submission, SubmissionStatus.Submitted));
+        var reviewer = CreatePrincipal(new Claim("oid", "reviewer"), new Claim("roles", WorkLedgerRoles.Reviewer));
+        Assert.True(WorkLedgerAuthorization.CanTransitionSubmission(reviewer, submission, SubmissionStatus.Submitted));
     }
 
     private static ClaimsPrincipal CreatePrincipal(params Claim[] claims) =>

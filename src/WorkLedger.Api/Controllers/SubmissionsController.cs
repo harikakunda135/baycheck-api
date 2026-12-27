@@ -87,15 +87,24 @@ public sealed class SubmissionsController(
                 return Ok(ToResponse(existing));
         }
 
-        var templateExists = await db.Templates.AnyAsync(
+        var template = await db.Templates.FirstOrDefaultAsync(
             t => t.Id == req.TemplateId && t.IsActive, ct);
-        if (!templateExists)
+        if (template is null)
         {
             return Problem(
                 title: "Template unavailable",
                 detail: $"Active template '{req.TemplateId}' was not found for this tenant.",
                 statusCode: StatusCodes.Status409Conflict,
                 type: "https://workledger.local/problems/template-unavailable");
+        }
+
+        var schemaErrors = JsonSchemaValidator.Validate(req.PayloadJson, template.SchemaJson);
+        if (schemaErrors.Count > 0)
+        {
+            return ValidationProblem(new ValidationProblemDetails(new Dictionary<string, string[]>
+            {
+                ["payloadJson"] = schemaErrors.ToArray()
+            }));
         }
 
         var submission = new Submission

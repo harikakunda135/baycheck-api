@@ -1,19 +1,8 @@
-using System.Text.Json;
+using WorkLedger.Core;
 
 namespace WorkLedger.Api.Controllers;
 
 internal static class JsonRequestValidator
 {
-    public static bool IsValid(string json)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(json);
-            return true;
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
-    }
+    public static bool IsValid(string json) => JsonSchemaValidator.IsValidJson(json);
 }

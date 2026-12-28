@@ -99,6 +99,27 @@ public class TemplateCreationTests
     }
 
     [Fact]
+    public async Task AdminCannotCreateATemplateThatRequiresUnsupportedFileEvidence()
+    {
+        var context = new TestOrganizationContext();
+        var options = new DbContextOptionsBuilder<BayCheckDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var db = new BayCheckDbContext(options, context);
+        var controller = new TemplatesController(db, context);
+        var request = new CreateTemplateRequest(
+            "Evidence checklist",
+            null,
+            [new TemplateItemRequest(1, "Is the bay clear?", null,
+                InspectionItemResponseType.PassFail, Severity.High, true, true)]);
+
+        var result = await controller.Create(request, CancellationToken.None);
+
+        Assert.IsType<BadRequestObjectResult>(result.Result);
+        Assert.Empty(await db.Templates.ToListAsync());
+    }
+
+    [Fact]
     public async Task DraftFromAnotherOrganizationCannotBeEdited()
     {
         var owner = new TestOrganizationContext();

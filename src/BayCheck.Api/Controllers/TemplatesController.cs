@@ -279,6 +279,14 @@ public sealed class TemplatesController(
                 Title = "Version cannot be published",
                 Detail = "Only draft template versions can be published."
             });
+        if (version.Items.Any(item => item.RequiresFailureEvidence))
+        {
+            return Conflict(new ProblemDetails
+            {
+                Title = "Failure evidence is not supported",
+                Detail = "Remove file-evidence requirements before publishing this template."
+            });
+        }
 
         if (!TrySetRowVersion(request.RowVersion, version))
         {
@@ -358,6 +366,8 @@ public sealed class TemplatesController(
             errors["responseType"] = ["A valid item response type is required."];
         if (items.Any(item => !Enum.IsDefined(item.DefaultSeverity)))
             errors["severity"] = ["A valid default severity is required."];
+        if (items.Any(item => item.RequiresFailureEvidence))
+            errors["requiresFailureEvidence"] = ["File-evidence requirements are not supported yet."];
 
         return errors.Count == 0 ? null : new ValidationProblemDetails(errors);
     }

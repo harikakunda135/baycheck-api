@@ -103,6 +103,7 @@ public sealed record InspectionAnswerResponse(
     Guid TemplateItemId,
     string Question,
     InspectionItemResponseType ResponseType,
+    bool RequiresFailureNote,
     Severity Severity,
     int DisplayOrder,
     bool? Passed,

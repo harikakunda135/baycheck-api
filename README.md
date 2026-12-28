@@ -1,7 +1,10 @@
 # BayCheck API
 
 BayCheck is a .NET 10 API for dealership service-bay safety inspections,
-corrective actions, store-level authorization, and immutable audit history
+corrective actions, store-level authorization, and append-only audit history.
+
+[Interview prep](INTERVIEW_PREP.md) summarizes the API architecture, security
+boundaries, workflow, and current limitations for walkthroughs.
 
 ## Features
 
@@ -13,6 +16,10 @@ corrective actions, store-level authorization, and immutable audit history
 - Assign, fix, independently verify, and reject workflows
 - Append-only audit events and row-version concurrency
 - Store dashboard and overdue-action queries
+
+Failure-note requirements are enforced per template item. File evidence upload
+and retrieval are not implemented; the API rejects new evidence-required
+checklists and prevents inspections from using legacy versions that require it.
 
 ## Requirements
 
@@ -144,6 +151,6 @@ src/BayCheck.Api/             HTTP endpoints, authentication, and middleware
 src/BayCheck.Core/            Entities, contracts, and workflow rules
 src/BayCheck.Infrastructure/  EF Core context and fresh BayCheck migrations
 tests/BayCheck.Tests/         Focused domain and authorization tests
-infra/                       Azure infrastructure and legacy bootstrap configuration
+infra/                       API/database infrastructure and optional state bootstrap
 pipelines/                   Build, migration, deploy, and teardown pipeline
 ```

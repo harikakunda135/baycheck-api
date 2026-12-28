@@ -82,17 +82,37 @@ public sealed class InspectionsController(
             return Forbid();
         }
 
+        var user = await storeAccess.GetCurrentUserAsync(cancellationToken);
+        if (user is null)
+            return Forbid();
+
         var idempotencyKey = Request.Headers["Idempotency-Key"].FirstOrDefault()?.Trim();
+        if (idempotencyKey?.Length > 200)
+        {
+            return ValidationProblem(new ValidationProblemDetails(new Dictionary<string, string[]>
+            {
+                ["idempotencyKey"] = ["Idempotency keys cannot exceed 200 characters."]
+            }));
+        }
         if (!string.IsNullOrWhiteSpace(idempotencyKey))
         {
             var existing = await LoadInspectionByKeyAsync(idempotencyKey, cancellationToken);
             if (existing is not null)
-                return Ok(ToResponse(existing));
-        }
+            {
+                if (existing.CreatedByUserId != user.Id
+                    || existing.StoreId != request.StoreId
+                    || existing.TemplateVersionId != request.TemplateVersionId)
+                {
+                    return Conflict(new ProblemDetails
+                    {
+                        Title = "Idempotency key already used",
+                        Detail = "Use a new idempotency key for a different inspection request."
+                    });
+                }
 
-        var user = await storeAccess.GetCurrentUserAsync(cancellationToken);
-        if (user is null)
-            return Forbid();
+                return Ok(ToResponse(existing));
+            }
+        }
 
         var version = await db.TemplateVersions
             .Include(item => item.Items)
@@ -107,6 +127,8 @@ public sealed class InspectionsController(
                 Title = "Template version unavailable",
                 Detail = "The selected checklist must be a published version."
             });
+        if (version.Items.Any(item => item.RequiresFailureEvidence))
+            return EvidenceNotSupported();
 
         var inspection = new Inspection
         {
@@ -257,6 +279,13 @@ public sealed class InspectionsController(
         }
 
         if (inspection.Answers.Any(answer =>
+                answer.Passed == false
+                && GetTemplateItem(inspection, answer.TemplateItemId).RequiresFailureEvidence))
+        {
+            return EvidenceNotSupported();
+        }
+
+        if (inspection.Answers.Any(answer =>
                 answer.NotApplicable
                 && (answer.Passed.HasValue
                     || GetResponseType(inspection, answer.TemplateItemId) != InspectionItemResponseType.PassFailNotApplicable)))
@@ -268,12 +297,14 @@ public sealed class InspectionsController(
         }
 
         var failedWithoutNote = inspection.Answers.Any(answer =>
-            answer.Passed == false && string.IsNullOrWhiteSpace(answer.Note));
+            answer.Passed == false
+            && GetTemplateItem(inspection, answer.TemplateItemId).RequiresFailureNote
+            && string.IsNullOrWhiteSpace(answer.Note));
         if (failedWithoutNote)
         {
             return ValidationProblem(new ValidationProblemDetails(new Dictionary<string, string[]>
             {
-                ["answers"] = ["Failed checklist items require a note."]
+                ["answers"] = ["Some failed checklist items require a note."]
             }));
         }
 
@@ -415,6 +446,7 @@ public sealed class InspectionsController(
                 answer.TemplateItemId,
                 answer.QuestionSnapshot,
                 GetResponseType(inspection, answer.TemplateItemId),
+                GetTemplateItem(inspection, answer.TemplateItemId).RequiresFailureNote,
                 answer.SeveritySnapshot,
                 answer.DisplayOrderSnapshot,
                 answer.Passed,
@@ -424,7 +456,17 @@ public sealed class InspectionsController(
         Convert.ToBase64String(inspection.RowVersion));
 
     private static InspectionItemResponseType GetResponseType(Inspection inspection, Guid itemId) =>
-        inspection.TemplateVersion.Items.Single(item => item.Id == itemId).ResponseType;
+        GetTemplateItem(inspection, itemId).ResponseType;
+
+    private static TemplateItem GetTemplateItem(Inspection inspection, Guid itemId) =>
+        inspection.TemplateVersion.Items.Single(item => item.Id == itemId);
+
+    private ConflictObjectResult EvidenceNotSupported() =>
+        Conflict(new ProblemDetails
+        {
+            Title = "Failure evidence is not supported",
+            Detail = "Choose a checklist version that does not require file evidence."
+        });
 
     private static DateOnly DefaultDueDate(Severity severity, DateTimeOffset now) =>
         DateOnly.FromDateTime(now.UtcDateTime).AddDays(severity switch

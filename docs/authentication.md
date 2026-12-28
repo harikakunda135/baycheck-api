@@ -10,14 +10,12 @@ checks:
 The signed `tid` claim determines the organization; the signed `oid` (or `sub`)
 claim determines the actor.
 
-## Reusing or separating registrations
+## BayCheck app registrations
 
-For local development, the existing WorkLedger API and SPA registrations can be
-reused temporarily if their API scope and redirect URIs are configured for
-BayCheck. This shares role assignments and token audience with WorkLedger, so it
-is only a development shortcut.
-
-For a public or durable demo, create separate BayCheck API and SPA registrations.
+BayCheck has separate Entra registrations for the API and SPA. Configure the API
+audience and app roles on the API registration; configure the SPA client ID,
+redirect URIs, and API scope on the SPA registration. Verify the tenant,
+consent, role assignments, audience, and deployed origins in each environment.
 
 ## API roles
 
@@ -64,7 +62,7 @@ An administrator creates a store and then upserts an active membership with:
 - store-specific `Technician`, `Manager`, or `Admin` role
 
 Removing or deactivating that membership immediately prevents the user from
-reading that store's inspections, actions, attachments, audit data, or dashboard.
+reading that store's inspections, actions, audit data, or dashboard.
 
 ## Expected responses
 

@@ -74,24 +74,54 @@ connectivity. Live users need both an Entra app role and an active
 ## Deployment
 
 `infra/` references the existing shared resource group, App Service Plan, and SQL
-logical server. It creates only BayCheck-specific Web App and Basic database
-resources. `infra/interview/` creates an independently destroyable interview
-environment.
+logical server. It manages the BayCheck API Web App and Basic database. There is
+one BayCheck environment; demo branches do not provision separate environments.
 
 The pipeline expects a variable group named `baycheck-demo` with:
 
 - `azureSubscriptionId`, `azureTenantId`
 - `apiApplicationId`
 - `TF_PREFIX` and `TF_ENV` for shared WorkLedger resources
-- `TF_LOCATION`, `TF_STATE_STORAGE_ACCOUNT`
+- `TF_STATE_STORAGE_ACCOUNT`
 - `SQL_ADMIN_LOGIN`, `SQL_ADMIN_PASSWORD`
 - `ALLOWED_ORIGINS`
 - `AZURE_SERVICE_CONNECTION`
 
-`TF_PREFIX` identifies shared resources; BayCheck application resources always
-use the separate `baycheck` prefix and a separate Terraform state key. Review
-the plan and resource names before enabling apply. The `destroyInterview`
-pipeline parameter only targets the interview database and Web App.
+`TF_PREFIX` identifies shared resources; BayCheck application resources use the
+separate `baycheck` prefix and `baycheck-<TF_ENV>.tfstate` state key. The
+existing state resource group, account, and `tfstate` container must already
+exist. This pipeline does not bootstrap or manage them.
+
+The pipeline uses a workload-identity-federated Azure service connection. Its
+identity must be authorized for the shared resources, BayCheck resources, and
+state backend. The backend currently obtains an account key; restrict access
+accordingly. Authorize the variable group and service connection for this
+pipeline.
+
+Pushes to `main` run build and tests only. For Azure operations, manually run the
+pipeline on `main` and choose `operation`:
+
+- `plan`: build and show a Terraform plan without applying it.
+- `deploy`: build, plan and apply, run database migrations, then deploy the API.
+  Run `plan` and review it first; `deploy` creates a new plan and applies it in
+  the same run. Plans containing deletions or replacements are rejected.
+- `destroy`: enter `DESTROY-BAYCHECK-API` in `destroyConfirmation`. This
+  permanently deletes the BayCheck API Web App and its database, including all
+  database data. It does not delete the UI; run the UI teardown separately.
+
+Destroy is available only for manual runs on `main`, checks the selected
+BayCheck state and resource IDs, and refuses a missing or unexpected state.
+The shared SQL server, App Service Plan, resource groups, state account, and
+state blob are retained; they can still incur charges. The state backend,
+pipeline logs, and Azure SQL backup retention may still contain sensitive data
+after database deletion. Back up anything needed before teardown. Terraform
+only deletes resources it manages in the selected state; separately created
+resources require separate cleanup.
+
+Restrict who can queue these operations and authorize the service connection;
+the confirmation text is not an approval or access-control boundary. Review
+plans and permissions before the first deployment. No cloud deployment or
+teardown has been verified by the local tests.
 
 ## Project structure
 
@@ -100,6 +130,6 @@ src/BayCheck.Api/             HTTP endpoints, authentication, and middleware
 src/BayCheck.Core/            Entities, contracts, and workflow rules
 src/BayCheck.Infrastructure/  EF Core context and fresh BayCheck migrations
 tests/BayCheck.Tests/         Focused domain and authorization tests
-infra/                       Shared-resource-safe Azure infrastructure
+infra/                       Azure infrastructure and legacy bootstrap configuration
 pipelines/                   Build, migration, deploy, and teardown pipeline
 ```

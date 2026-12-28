@@ -3,9 +3,6 @@
 BayCheck is a .NET 10 API for dealership service-bay safety inspections,
 corrective actions, store-level authorization, and append-only audit history.
 
-[Interview prep](INTERVIEW_PREP.md) summarizes the API architecture, security
-boundaries, workflow, and current limitations for walkthroughs.
-
 ## Features
 
 - Microsoft Entra ID authentication with BayCheck app roles

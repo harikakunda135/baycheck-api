@@ -17,6 +17,7 @@ appsettings.Local.json
 *.pfx
 *.pem
 
+/personal-notes/
 /DEPLOYMENT_PROGRESS.md
-/docs/interview-prep.md
-/KPA_PROJECT_PLAN.md
+/docs/*-prep.md
+/*_PROJECT_PLAN.md

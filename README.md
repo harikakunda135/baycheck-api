@@ -1,0 +1,99 @@
+# WorkLedger API
+
+WorkLedger is a .NET API for tenant-scoped workflow templates, submissions,
+reviews, and audit history. It provides the live backend for the FlowLedger
+Angular application.
+
+## Features
+
+- Microsoft Entra ID authentication and role-based authorization
+- Tenant-scoped templates, submissions, and audit events
+- Dynamic submission payload validation and workflow state transitions
+- Draft creation, review decisions, and an append-only activity history
+- Idempotency keys for submission creation and concurrency conflict responses
+
+## Requirements
+
+- .NET 10 SDK or a newer compatible SDK with the .NET 10 runtime
+- SQL Server or Azure SQL database
+- A Microsoft Entra tenant and API app registration for authenticated requests
+
+## Build, test, and check formatting
+
+From the repository root:
+
+```powershell
+dotnet restore WorkLedger.slnx
+dotnet build WorkLedger.slnx --no-restore
+dotnet test WorkLedger.slnx --no-build
+dotnet format WorkLedger.slnx --verify-no-changes --no-restore
+```
+
+`dotnet format` checks formatting and configured .NET analyzers; there is no
+separate lint command.
+
+## Run locally
+
+Configure these values in your shell or a local secret store. Use a dedicated
+development database and never commit real credentials.
+
+```powershell
+$env:Authentication__Authority = 'https://login.microsoftonline.com/<TENANT_ID>/v2.0'
+$env:Authentication__Audience = '<API_APPLICATION_ID>'
+$env:ConnectionStrings__DefaultConnection = '<SQL_SERVER_CONNECTION_STRING>'
+$env:Cors__AllowedOrigins__0 = 'http://localhost:4200'
+```
+
+Apply the EF Core migrations to the development database before using the API.
+The migrations include fictional seed data, so review them before targeting an
+existing database. With the .NET 10 EF CLI installed:
+
+```powershell
+dotnet ef database update --project src\WorkLedger.Infrastructure --startup-project src\WorkLedger.Api
+```
+
+Then start the API:
+
+```powershell
+dotnet run --project src\WorkLedger.Api --launch-profile https
+```
+
+The HTTPS launch profile listens on `https://localhost:7273`; `/healthz` checks
+database connectivity. Protected endpoints require an Entra access token and an
+appropriate application role. See [authentication setup](docs/authentication.md)
+for registration, roles, and the tenant model.
+
+## API overview
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /healthz` | Database readiness |
+| `GET`, `POST /api/tenants` | Read or create the current tenant |
+| `GET`, `POST /api/templates` | List or create workflow templates |
+| `GET`, `POST /api/submissions` | List or create submissions |
+| `GET /api/submissions/{id}` | Read a submission |
+| `PUT /api/submissions/{id}/draft` | Correct an owned draft or rejected submission |
+| `POST /api/submissions/{id}/transition` | Request a valid status transition |
+| `GET /api/submissions/{id}/audit` | Read a submission's activity |
+
+Submission states are Draft, Submitted, InReview, Approved, and Rejected.
+Permissions are enforced by the API, not by frontend visibility.
+
+## Deployment
+
+[`pipelines/`](pipelines/) contains the Azure DevOps build and deployment
+pipeline; [`infra/`](infra/) contains its Terraform configuration. Supply
+environment-specific authentication, database, and CORS settings through the
+deployment configuration. Review migration and infrastructure plans before
+applying them, and keep credentials and Terraform state private.
+
+## Project structure
+
+```text
+src/WorkLedger.Api/             HTTP endpoints, authentication, and middleware
+src/WorkLedger.Core/            Entities, contracts, validation, state machine
+src/WorkLedger.Infrastructure/  EF Core context and migrations
+tests/WorkLedger.Tests/         Focused API and domain tests
+infra/                          Azure infrastructure
+pipelines/                      Build and deployment pipeline
+```

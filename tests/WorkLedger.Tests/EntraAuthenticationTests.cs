@@ -104,7 +104,38 @@ public class EntraAuthenticationTests
         submission.Status = SubmissionStatus.Draft;
         Assert.False(WorkLedgerAuthorization.CanTransitionSubmission(reader, submission, SubmissionStatus.Submitted));
         var reviewer = CreatePrincipal(new Claim("oid", "reviewer"), new Claim("roles", WorkLedgerRoles.Reviewer));
-        Assert.True(WorkLedgerAuthorization.CanTransitionSubmission(reviewer, submission, SubmissionStatus.Submitted));
+        Assert.False(WorkLedgerAuthorization.CanTransitionSubmission(reviewer, submission, SubmissionStatus.Submitted));
+        submission.Status = SubmissionStatus.Submitted;
+        Assert.True(WorkLedgerAuthorization.CanTransitionSubmission(
+            reviewer, submission, SubmissionStatus.InReview));
+    }
+
+    [Fact]
+    public void WritersMayCorrectAndReopenOnlyTheirOwnRejectedSubmissions()
+    {
+        var writer = CreatePrincipal(new Claim("oid", "owner"), new Claim("roles", WorkLedgerRoles.Writer));
+        var submission = new Submission
+        {
+            CreatedByUserId = "owner",
+            PayloadJson = "{}",
+            Status = SubmissionStatus.Rejected
+        };
+
+        Assert.True(WorkLedgerAuthorization.CanUpdateOwnSubmission(writer, submission));
+        Assert.True(WorkLedgerAuthorization.CanTransitionSubmission(
+            writer, submission, SubmissionStatus.Draft));
+
+        submission.CreatedByUserId = "another-user";
+
+        Assert.False(WorkLedgerAuthorization.CanUpdateOwnSubmission(writer, submission));
+        Assert.False(WorkLedgerAuthorization.CanTransitionSubmission(
+            writer, submission, SubmissionStatus.Draft));
+
+        var reviewer = CreatePrincipal(
+            new Claim("oid", "owner"),
+            new Claim("roles", WorkLedgerRoles.Reviewer));
+        Assert.False(WorkLedgerAuthorization.CanTransitionSubmission(
+            reviewer, submission, SubmissionStatus.Draft));
     }
 
     private static ClaimsPrincipal CreatePrincipal(params Claim[] claims) =>

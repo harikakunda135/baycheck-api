@@ -22,15 +22,34 @@ public static class WorkLedgerAuthorization
     public static bool CanTransitionSubmission(
         ClaimsPrincipal user, Submission submission, SubmissionStatus target)
     {
-        if (user.IsInRole(WorkLedgerRoles.Reviewer) || user.IsInRole(WorkLedgerRoles.Admin))
-            return true;
-
         var actorId = EntraClaims.GetActorUserId(user);
-        return user.IsInRole(WorkLedgerRoles.Writer)
-            && !string.IsNullOrWhiteSpace(actorId)
+        var isOwnerWriter = CanUpdateOwnSubmission(user, submission);
+
+        if (submission.Status == SubmissionStatus.Draft
+            && target == SubmissionStatus.Submitted)
+        {
+            return isOwnerWriter;
+        }
+
+        if (submission.Status == SubmissionStatus.Rejected
+            && target == SubmissionStatus.Draft)
+        {
+            return isOwnerWriter;
+        }
+
+        return !string.IsNullOrWhiteSpace(actorId)
+            && (user.IsInRole(WorkLedgerRoles.Reviewer)
+                || user.IsInRole(WorkLedgerRoles.Admin));
+    }
+
+    public static bool CanUpdateOwnSubmission(
+        ClaimsPrincipal user, Submission submission)
+    {
+        var actorId = EntraClaims.GetActorUserId(user);
+        return !string.IsNullOrWhiteSpace(actorId)
             && actorId == submission.CreatedByUserId
-            && submission.Status == SubmissionStatus.Draft
-            && target == SubmissionStatus.Submitted;
+            && (user.IsInRole(WorkLedgerRoles.Writer)
+                || user.IsInRole(WorkLedgerRoles.Admin));
     }
 
     public static void AddPolicies(AuthorizationOptions options)

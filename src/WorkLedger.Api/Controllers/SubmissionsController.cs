@@ -152,6 +152,92 @@ public sealed class SubmissionsController(
         return Created($"/api/submissions/{submission.Id}", ToResponse(submission));
     }
 
+    [HttpPut("{id:guid}/draft")]
+    [Authorize(Policy = WorkLedgerAuthorization.Write)]
+    public async Task<IActionResult> UpdateDraft(
+        Guid id,
+        UpdateDraftSubmissionRequest req,
+        CancellationToken ct)
+    {
+        var actorUserId = EntraClaims.GetActorUserId(User);
+        if (string.IsNullOrWhiteSpace(actorUserId))
+            return Forbid();
+
+        var submission = await db.Submissions.FirstOrDefaultAsync(s => s.Id == id, ct);
+        if (submission is null)
+            return NotFound();
+
+        if (!WorkLedgerAuthorization.CanUpdateOwnSubmission(User, submission))
+            return Forbid();
+
+        if (submission.Status is not (SubmissionStatus.Draft or SubmissionStatus.Rejected))
+        {
+            return Problem(
+                title: "Submission cannot be edited",
+                detail: "Only draft or rejected submissions can be corrected.",
+                statusCode: StatusCodes.Status409Conflict,
+                type: "https://workledger.local/problems/submission-not-editable");
+        }
+
+        if (string.IsNullOrWhiteSpace(req.PayloadJson)
+            || !JsonRequestValidator.IsValid(req.PayloadJson))
+        {
+            return ValidationProblem(new ValidationProblemDetails(new Dictionary<string, string[]>
+            {
+                ["payloadJson"] = ["PayloadJson is required and must be valid JSON."]
+            }));
+        }
+
+        var template = await db.Templates.FirstOrDefaultAsync(
+            t => t.Id == submission.TemplateId && t.IsActive, ct);
+        if (template is null)
+        {
+            return Problem(
+                title: "Template unavailable",
+                detail: "The active template for this submission was not found for this tenant.",
+                statusCode: StatusCodes.Status409Conflict,
+                type: "https://workledger.local/problems/template-unavailable");
+        }
+
+        var schemaErrors = JsonSchemaValidator.Validate(req.PayloadJson, template.SchemaJson);
+        if (schemaErrors.Count > 0)
+        {
+            return ValidationProblem(new ValidationProblemDetails(new Dictionary<string, string[]>
+            {
+                ["payloadJson"] = schemaErrors.ToArray()
+            }));
+        }
+
+        if (submission.Status == SubmissionStatus.Draft
+            && submission.PayloadJson == req.PayloadJson)
+        {
+            return Ok(ToResponse(submission));
+        }
+
+        var previousStatus = submission.Status;
+        submission.PayloadJson = req.PayloadJson;
+        submission.Status = SubmissionStatus.Draft;
+        submission.UpdatedAt = DateTimeOffset.UtcNow;
+
+        db.AuditEvents.Add(new AuditEvent
+        {
+            TenantId = submission.TenantId,
+            EntityType = nameof(Submission),
+            EntityId = submission.Id.ToString(),
+            Action = "Corrected",
+            ActorUserId = actorUserId,
+            SummaryJson = JsonSerializer.Serialize(new
+            {
+                From = previousStatus.ToString(),
+                To = submission.Status.ToString(),
+                IdempotencyKey = Request.Headers["Idempotency-Key"].FirstOrDefault()
+            })
+        });
+
+        await db.SaveChangesAsync(ct);
+        return Ok(ToResponse(submission));
+    }
+
     [HttpPost("{id:guid}/transition")]
     [Authorize(Policy = WorkLedgerAuthorization.Read)]
     public async Task<IActionResult> Transition(

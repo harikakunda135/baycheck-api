@@ -9,6 +9,7 @@ public sealed record CreateTemplateRequest(string Code, string Name, string Sche
 public sealed record TemplateResponse(Guid Id, Guid TenantId, string Code, string Name, string SchemaJson, bool IsActive);
 
 public sealed record CreateSubmissionRequest(Guid TemplateId, string PayloadJson);
+public sealed record UpdateDraftSubmissionRequest(string PayloadJson);
 public sealed record TransitionSubmissionRequest(SubmissionStatus TargetStatus, string? Reason = null);
 public sealed record SubmissionResponse(
     Guid Id,

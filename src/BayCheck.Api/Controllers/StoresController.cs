@@ -31,6 +31,32 @@ public sealed class StoresController(
             .ToArray());
     }
 
+    [HttpGet("api/stores/{storeId:guid}/members")]
+    [Authorize(Policy = BayCheckAuthorization.Manager)]
+    public async Task<ActionResult<IReadOnlyList<StoreMemberResponse>>> GetStoreMembers(
+        Guid storeId,
+        CancellationToken cancellationToken)
+    {
+        if (!await storeAccess.CanAccessStoreAsync(storeId, BayCheckRole.Manager, cancellationToken))
+            return Forbid();
+
+        var members = await db.StoreMemberships
+            .AsNoTracking()
+            .Where(membership =>
+                membership.StoreId == storeId
+                && membership.IsActive
+                && membership.Store.IsActive
+                && membership.User.IsActive)
+            .OrderBy(membership => membership.User.DisplayName)
+            .Select(membership => new StoreMemberResponse(
+                membership.UserId,
+                membership.User.DisplayName,
+                membership.Role))
+            .ToListAsync(cancellationToken);
+
+        return Ok(members);
+    }
+
     [HttpGet("api/admin/stores")]
     [Authorize(Policy = BayCheckAuthorization.Admin)]
     public async Task<ActionResult<IReadOnlyList<StoreResponse>>> GetAdminStores(

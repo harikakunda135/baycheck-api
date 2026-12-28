@@ -154,6 +154,110 @@ public sealed class TemplatesController(
             ToVersionResponse(version));
     }
 
+    [HttpPut("{templateId:guid}/versions/{versionId:guid}")]
+    [Authorize(Policy = BayCheckAuthorization.Admin)]
+    public async Task<ActionResult<TemplateVersionResponse>> UpdateDraft(
+        Guid templateId,
+        Guid versionId,
+        UpdateTemplateVersionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var validation = ValidateVersion(request.Items);
+        if (validation is not null)
+            return ValidationProblem(validation);
+
+        var version = await db.TemplateVersions
+            .Include(item => item.Items)
+            .Include(item => item.Template)
+            .FirstOrDefaultAsync(
+                item => item.Id == versionId && item.TemplateId == templateId,
+                cancellationToken);
+        if (version is null)
+            return NotFound();
+        if (version.Status != TemplateVersionStatus.Draft)
+            return Conflict(new ProblemDetails
+            {
+                Title = "Version cannot be edited",
+                Detail = "Only draft template versions can be edited."
+            });
+        if (!TrySetRowVersion(request.RowVersion, version))
+            return ValidationProblem(new ValidationProblemDetails(new Dictionary<string, string[]>
+            {
+                ["rowVersion"] = ["RowVersion must be a valid concurrency token."]
+            }));
+        if (!db.Entry(version).Property(item => item.RowVersion).OriginalValue.SequenceEqual(version.RowVersion))
+            return Conflict(new ProblemDetails
+            {
+                Title = "Template version changed",
+                Detail = "Reload the draft before editing it again."
+            });
+
+        if (request.Name is not null)
+        {
+            var name = request.Name.Trim();
+            if (name.Length is < 1 or > 200 || request.Description?.Trim().Length > 1000)
+                return ValidationProblem(new ValidationProblemDetails(new Dictionary<string, string[]>
+                {
+                    ["name"] = ["Enter a template name and description within the field limits."]
+                }));
+            if (await db.TemplateVersions.AnyAsync(
+                    item => item.TemplateId == templateId && item.Id != versionId,
+                    cancellationToken))
+                return Conflict(new ProblemDetails
+                {
+                    Title = "Template details cannot be edited",
+                    Detail = "Template details can only be changed when this is the only version."
+                });
+            if (await db.Templates.AnyAsync(
+                    item => item.Name == name && item.Id != templateId,
+                    cancellationToken))
+                return Conflict(new ProblemDetails
+                {
+                    Title = "Template name already exists",
+                    Detail = $"A template named '{name}' already exists in this organization."
+                });
+            version.Template.Name = name;
+            version.Template.Description = request.Description?.Trim();
+        }
+
+        var requestedOrders = request.Items.Select(item => item.DisplayOrder).ToHashSet();
+        db.TemplateItems.RemoveRange(version.Items.Where(item => !requestedOrders.Contains(item.DisplayOrder)));
+        foreach (var item in request.Items)
+        {
+            var existing = version.Items.SingleOrDefault(current => current.DisplayOrder == item.DisplayOrder);
+            if (existing is null)
+            {
+                existing = new TemplateItem
+                {
+                    OrganizationId = currentUser.OrganizationId,
+                    TemplateVersionId = version.Id,
+                    DisplayOrder = item.DisplayOrder,
+                    Question = item.Question.Trim()
+                };
+                version.Items.Add(existing);
+                db.TemplateItems.Add(existing);
+            }
+
+            existing.Question = item.Question.Trim();
+            existing.Instructions = item.Instructions?.Trim();
+            existing.ResponseType = item.ResponseType;
+            existing.DefaultSeverity = item.DefaultSeverity;
+            existing.RequiresFailureNote = item.RequiresFailureNote;
+            existing.RequiresFailureEvidence = item.RequiresFailureEvidence;
+        }
+
+        // Updating the parent advances its rowversion and guards the item changes.
+        db.Entry(version).Property(item => item.Status).IsModified = true;
+        db.AuditEvents.Add(CreateAudit(
+            nameof(TemplateVersion),
+            version.Id,
+            "DraftUpdated",
+            currentUser.ActorUserId!,
+            new { TemplateId = templateId, ItemCount = request.Items.Count }));
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(ToVersionResponse(version));
+    }
+
     [HttpPost("{templateId:guid}/versions/{versionId:guid}/publish")]
     [Authorize(Policy = BayCheckAuthorization.Admin)]
     public async Task<ActionResult<TemplateVersionResponse>> Publish(
@@ -246,8 +350,10 @@ public sealed class TemplatesController(
             errors["displayOrder"] = ["Display order values must be unique."];
         if (items.Any(item => string.IsNullOrWhiteSpace(item.Question)))
             errors["question"] = ["Every template item requires a question."];
-        if (items.Any(item => item.Question.Trim().Length > 500))
+        if (items.Any(item => item.Question?.Trim().Length > 500))
             errors["question"] = ["Template item questions cannot exceed 500 characters."];
+        if (items.Any(item => item.Instructions?.Trim().Length > 2000))
+            errors["instructions"] = ["Template item instructions cannot exceed 2000 characters."];
         if (items.Any(item => !Enum.IsDefined(item.ResponseType)))
             errors["responseType"] = ["A valid item response type is required."];
         if (items.Any(item => !Enum.IsDefined(item.DefaultSeverity)))

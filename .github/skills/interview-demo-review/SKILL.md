@@ -1,9 +1,9 @@
 ---
 name: interview-demo-review
-description: Reviews the WorkLedger API for workflow correctness, tenant isolation, clean structure, and interview readiness without overengineering the demo.
+description: Reviews the BayCheck API for inspection and corrective-action workflow correctness, organization and store isolation, and interview readiness without overengineering the demo.
 ---
 
-# Interview Demo API Code Review
+# BayCheck Interview Demo API Code Review
 
 Review the API as a maintainer preparing it for an interview demo. Favor a
 small, coherent backend that is easy to explain while identifying concrete
@@ -12,11 +12,12 @@ shortcuts as production-ready without saying so.
 
 ## Review Context
 
-- This repository contains the .NET API for the FlowLedger/WorkLedger demo.
-- The adjacent `workledger-ui` repository owns the Angular experience and an
-  in-memory demo mode. Live workflows use this API.
-- The API owns authorization, tenant isolation, persistence, workflow
-  validation, and audit history. UI controls are not enforcement.
+- This repository contains the .NET API for BayCheck service-bay inspections
+  and corrective actions.
+- The adjacent `baycheck-ui` repository owns the Angular experience and an
+  in-memory fictional demo mode. Live workflows use this API.
+- The API owns authorization, organization and store isolation, persistence,
+  workflow validation, and audit history. UI controls are not enforcement.
 - Prefer straightforward solutions an interviewer can follow over abstractions
   justified only by hypothetical scale.
 
@@ -37,10 +38,12 @@ shortcuts as production-ready without saying so.
 
 - Creation and transitions must follow the state machine and authorization
   rules, including ownership where applicable.
-- Review rejection, correction, and resubmission as a complete workflow rather
-  than assuming individual transitions are sufficient.
-- Validate payloads against the supported template formats before persistence;
-  malformed or unsupported schemas must not silently bypass validation.
+- Trace inspection creation, answer saving, submission, and corrective-action
+  creation together, including failed-answer validation and published versions.
+- Check assignment, fix, independent verification, and rejection as a complete
+  corrective-action workflow, including who is allowed to perform each step.
+- Validate checklist items and preserve immutable published template versions
+  and inspection snapshots.
 - Check concurrent updates, retries, and idempotency where they affect the
   outcome. A failed operation must not leave a partial mutation or audit event.
 - Audit events should accurately describe the actor and completed change,
@@ -50,11 +53,13 @@ shortcuts as production-ready without saying so.
 
 ### Authentication and Tenant Boundaries
 
-- Derive the tenant and actor from validated authentication context, not
+- Derive the organization and actor from validated authentication context, not
   caller-controlled data or frontend role checks.
+- Check both Entra app roles and active store membership at the required role
+  level for store-scoped operations.
 - Verify authorization for every read and mutation, including ownership checks
   and transitions that only reviewers or administrators should perform.
-- Check that tenant filters also cover lookups, related records, audit events,
+- Check that organization filters also cover lookups, related records, audit events,
   idempotency checks, and any raw SQL or filter bypasses.
 - Ensure configuration and logs do not expose credentials, tokens, sensitive
   payloads, or internal exception details.
@@ -75,9 +80,9 @@ shortcuts as production-ready without saying so.
 Favor:
 
 - Controllers that coordinate HTTP concerns and delegate domain rules.
-- Domain entities, contracts, and workflow rules in `WorkLedger.Core`.
+- Domain entities, contracts, and workflow rules in `BayCheck.Core`.
 - EF Core persistence, query filters, and migrations in
-  `WorkLedger.Infrastructure`.
+  `BayCheck.Infrastructure`.
 - Focused validation and tests that make the request path easy to explain.
 
 Flag duplicated or diverging rules, unnecessary indirection, hidden side
@@ -89,20 +94,22 @@ enterprise pattern without a demonstrated need.
 
 Prefer focused tests for:
 
-- A complete submission and approval or rejection flow.
-- Tenant and role boundaries, including ownership and negative cases.
-- Template validation, malformed input, and response contracts.
+- Inspection submission and corrective-action assignment, fix, verification,
+  and rejection flows.
+- Organization, store membership, and role boundaries, including ownership and
+  independent verification.
+- Template version validation, inspection snapshots, and response contracts.
 - Concurrent updates, idempotency, audit integrity, or a specific regression
   when relevant to the change.
 
 Run the smallest command that establishes correctness. From the API repository:
 
 ```powershell
-dotnet test WorkLedger.slnx
+dotnet test BayCheck.slnx
 ```
 
 Use focused test filters or a build when appropriate. If the review changes or
-depends on the UI contract, inspect and test the adjacent `workledger-ui`
+depends on the UI contract, inspect and test the adjacent `baycheck-ui`
 repository as needed without modifying it unless requested. Do not apply
 migrations or operate on shared/cloud resources merely to perform a review.
 
@@ -110,8 +117,8 @@ migrations or operate on shared/cloud resources merely to perform a review.
 
 Report a finding only when it is:
 
-- **High:** breaks a core demo flow, compromises security or tenant boundaries,
-  risks real data, or can cause an irreversible incorrect approval decision.
+- **High:** breaks a core demo flow, compromises security or isolation,
+  risks real data, or can cause an incorrect verification decision.
 - **Medium:** causes incorrect results or confusing behavior under a realistic
   edge case, including malformed data, concurrency, or retries.
 - **Low:** materially weakens maintainability or interview explainability.

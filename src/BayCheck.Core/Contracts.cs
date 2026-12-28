@@ -15,6 +15,8 @@ public sealed record StoreResponse(
     string Code,
     BayCheckRole Role);
 
+public sealed record StoreMemberResponse(Guid Id, string DisplayName, BayCheckRole Role);
+
 public sealed record CreateStoreRequest(string Name, string Code);
 
 public sealed record StoreMembershipRequest(
@@ -39,6 +41,12 @@ public sealed record CreateTemplateRequest(
     IReadOnlyList<TemplateItemRequest> Items);
 
 public sealed record CreateTemplateVersionRequest(IReadOnlyList<TemplateItemRequest> Items);
+
+public sealed record UpdateTemplateVersionRequest(
+    IReadOnlyList<TemplateItemRequest> Items,
+    string RowVersion,
+    string? Name = null,
+    string? Description = null);
 
 public sealed record TemplateResponse(
     Guid Id,
@@ -94,6 +102,7 @@ public sealed record InspectionAnswerResponse(
     Guid Id,
     Guid TemplateItemId,
     string Question,
+    InspectionItemResponseType ResponseType,
     Severity Severity,
     int DisplayOrder,
     bool? Passed,

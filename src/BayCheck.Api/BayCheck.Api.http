@@ -8,3 +8,37 @@ Accept: application/json
 GET {{BayCheck.Api_HostAddress}}/healthz
 
 ###
+
+# Replace placeholders locally; do not commit an access token.
+@storeId = 00000000-0000-0000-0000-000000000000
+@templateId = 00000000-0000-0000-0000-000000000000
+@versionId = 00000000-0000-0000-0000-000000000000
+@accessToken = <access-token>
+
+GET {{BayCheck.Api_HostAddress}}/api/stores/{{storeId}}/members
+Authorization: Bearer {{accessToken}}
+Accept: application/json
+
+###
+
+# Use the current rowVersion from GET /api/templates/{templateId}/versions.
+PUT {{BayCheck.Api_HostAddress}}/api/templates/{{templateId}}/versions/{{versionId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "rowVersion": "<base64-row-version>",
+  "name": "Safety checklist",
+  "description": "Service bay checks",
+  "items": [
+    {
+      "displayOrder": 1,
+      "question": "Are walkways clear?",
+      "instructions": null,
+      "responseType": 0,
+      "defaultSeverity": 1,
+      "requiresFailureNote": true,
+      "requiresFailureEvidence": false
+    }
+  ]
+}

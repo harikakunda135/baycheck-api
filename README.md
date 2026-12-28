@@ -72,12 +72,18 @@ connectivity. Live users need both an Entra app role and an active
 
 | Area | Representative endpoints |
 | --- | --- |
-| Identity/access | `GET /api/me`, `GET /api/stores` |
+| Identity/access | `GET /api/me`, `GET /api/stores`, manager-only store members |
 | Administration | `POST /api/admin/stores`, store membership upsert |
-| Templates | List, create versions, and publish immutable versions |
+| Templates | List, create or edit draft checklist items, and publish immutable versions |
 | Inspections | Create/save/submit inspection and read audit |
 | Corrective actions | List/detail, assign, fix, verify, reject, and read audit |
 | Dashboard | Store summary and overdue corrective actions |
+
+Draft edits require the version's current row version. The template name and
+description can be changed while it has only one draft version. Reload after a
+conflict; published and retired versions cannot be edited. Inspection answers
+use their published template item's response type, including for existing
+drafts, so pass/fail-only items cannot be marked not applicable.
 
 ## Deployment
 

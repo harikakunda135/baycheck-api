@@ -31,6 +31,8 @@ public sealed class InspectionsController(
         var query = db.Inspections
             .AsNoTracking()
             .Include(inspection => inspection.CreatedByUser)
+            .Include(inspection => inspection.TemplateVersion)
+                .ThenInclude(version => version.Items)
             .Include(inspection => inspection.Answers)
                 .ThenInclude(answer => answer.CorrectiveAction)
             .Where(inspection =>
@@ -111,6 +113,7 @@ public sealed class InspectionsController(
             OrganizationId = currentUser.OrganizationId,
             StoreId = request.StoreId,
             TemplateVersionId = version.Id,
+            TemplateVersion = version,
             CreatedByUserId = user.Id,
             IdempotencyKey = string.IsNullOrWhiteSpace(idempotencyKey) ? null : idempotencyKey,
             Answers = version.Items
@@ -180,6 +183,16 @@ public sealed class InspectionsController(
             }));
         }
 
+        if (request.Answers.Any(answer =>
+                answer.NotApplicable
+                && GetResponseType(inspection, answer.TemplateItemId) != InspectionItemResponseType.PassFailNotApplicable))
+        {
+            return ValidationProblem(new ValidationProblemDetails(new Dictionary<string, string[]>
+            {
+                ["answers"] = ["Not applicable is not allowed for one or more checklist items."]
+            }));
+        }
+
         foreach (var answerRequest in request.Answers)
         {
             var answer = inspection.Answers.Single(item =>
@@ -240,6 +253,17 @@ public sealed class InspectionsController(
             return ValidationProblem(new ValidationProblemDetails(new Dictionary<string, string[]>
             {
                 ["answers"] = ["Every checklist item must be answered before submission."]
+            }));
+        }
+
+        if (inspection.Answers.Any(answer =>
+                answer.NotApplicable
+                && (answer.Passed.HasValue
+                    || GetResponseType(inspection, answer.TemplateItemId) != InspectionItemResponseType.PassFailNotApplicable)))
+        {
+            return ValidationProblem(new ValidationProblemDetails(new Dictionary<string, string[]>
+            {
+                ["answers"] = ["One or more not applicable answers are invalid for their checklist item."]
             }));
         }
 
@@ -331,6 +355,8 @@ public sealed class InspectionsController(
         await db.Inspections
             .Include(item => item.Store)
             .Include(item => item.CreatedByUser)
+            .Include(item => item.TemplateVersion)
+                .ThenInclude(version => version.Items)
             .Include(item => item.Answers)
                 .ThenInclude(answer => answer.CorrectiveAction)
             .FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
@@ -341,6 +367,8 @@ public sealed class InspectionsController(
         await db.Inspections
             .AsNoTracking()
             .Include(item => item.CreatedByUser)
+            .Include(item => item.TemplateVersion)
+                .ThenInclude(version => version.Items)
             .Include(item => item.Answers)
                 .ThenInclude(answer => answer.CorrectiveAction)
             .FirstOrDefaultAsync(item => item.IdempotencyKey == idempotencyKey, cancellationToken);
@@ -386,6 +414,7 @@ public sealed class InspectionsController(
                 answer.Id,
                 answer.TemplateItemId,
                 answer.QuestionSnapshot,
+                GetResponseType(inspection, answer.TemplateItemId),
                 answer.SeveritySnapshot,
                 answer.DisplayOrderSnapshot,
                 answer.Passed,
@@ -393,6 +422,9 @@ public sealed class InspectionsController(
                 answer.Note,
                 answer.CorrectiveAction?.Id)).ToArray(),
         Convert.ToBase64String(inspection.RowVersion));
+
+    private static InspectionItemResponseType GetResponseType(Inspection inspection, Guid itemId) =>
+        inspection.TemplateVersion.Items.Single(item => item.Id == itemId).ResponseType;
 
     private static DateOnly DefaultDueDate(Severity severity, DateTimeOffset now) =>
         DateOnly.FromDateTime(now.UtcDateTime).AddDays(severity switch

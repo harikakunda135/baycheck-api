@@ -109,15 +109,17 @@ public sealed class StoreAccessService(
             return false;
         }
 
-        return await db.StoreMemberships
+        var membershipRole = await db.StoreMemberships
             .AsNoTracking()
-            .AnyAsync(membership =>
+            .Where(membership =>
                 membership.StoreId == storeId
                 && membership.IsActive
                 && membership.Store.IsActive
                 && membership.User.IsActive
-                && membership.User.EntraObjectId == currentUser.ActorUserId
-                && membership.Role >= minimumRole,
-                cancellationToken);
+                && membership.User.EntraObjectId == currentUser.ActorUserId)
+            .Select(membership => (BayCheckRole?)membership.Role)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return membershipRole.HasValue && membershipRole.Value >= minimumRole;
     }
 }

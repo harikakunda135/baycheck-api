@@ -1,4 +1,7 @@
+using System.Data;
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using BayCheck.Api.Authentication;
 using BayCheck.Core.Entities;
 using BayCheck.Infrastructure;
@@ -7,6 +10,41 @@ namespace BayCheck.Tests;
 
 public class StoreAccessServiceTests
 {
+    [Theory]
+    [InlineData("Admin", BayCheckRole.Technician, true)]
+    [InlineData("Manager", BayCheckRole.Technician, true)]
+    [InlineData("Technician", BayCheckRole.Technician, true)]
+    [InlineData("Admin", BayCheckRole.Manager, true)]
+    [InlineData("Manager", BayCheckRole.Manager, true)]
+    [InlineData("Technician", BayCheckRole.Manager, false)]
+    [InlineData("Admin", BayCheckRole.Admin, true)]
+    [InlineData("Manager", BayCheckRole.Admin, false)]
+    [InlineData(null, BayCheckRole.Technician, false)]
+    public async Task StoreRoleHierarchyWorksWithSqlServerStringRoles(
+        string? storedRole,
+        BayCheckRole minimumRole,
+        bool expected)
+    {
+        var context = new TestOrganizationContext(
+            Guid.NewGuid(),
+            "entra-admin",
+            [BayCheckRoles.Admin]);
+        var queryInterceptor = new MembershipRoleQueryInterceptor(storedRole);
+        var options = new DbContextOptionsBuilder<BayCheckDbContext>()
+            .UseSqlServer("Server=unused;Database=unused;Integrated Security=true;TrustServerCertificate=true")
+            .AddInterceptors(new SuppressConnectionOpenInterceptor(), queryInterceptor)
+            .Options;
+        await using var db = new BayCheckDbContext(options, context);
+        var access = new StoreAccessService(db, context);
+
+        var result = await access.CanAccessStoreAsync(Guid.NewGuid(), minimumRole, CancellationToken.None);
+
+        Assert.Equal(expected, result);
+        Assert.NotNull(queryInterceptor.CommandText);
+        Assert.Contains("[Role]", queryInterceptor.CommandText);
+        Assert.DoesNotContain("] >= ", queryInterceptor.CommandText);
+    }
+
     [Fact]
     public async Task ManagerCanAccessOnlyStoresWithAnActiveMatchingMembership()
     {
@@ -118,5 +156,36 @@ public class StoreAccessServiceTests
         public string Email => "seed@example.com";
         public string DisplayName => "Seed";
         public IReadOnlyList<string> EntraRoles => [];
+    }
+
+    private sealed class SuppressConnectionOpenInterceptor : DbConnectionInterceptor
+    {
+        public override ValueTask<InterceptionResult> ConnectionOpeningAsync(
+            DbConnection connection,
+            ConnectionEventData eventData,
+            InterceptionResult result,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(InterceptionResult.Suppress());
+    }
+
+    private sealed class MembershipRoleQueryInterceptor(string? role) : DbCommandInterceptor
+    {
+        public string? CommandText { get; private set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            CommandText = command.CommandText;
+            var table = new DataTable();
+            table.Columns.Add("Role", typeof(string));
+            if (role is not null)
+                table.Rows.Add(role);
+
+            return ValueTask.FromResult(
+                InterceptionResult<DbDataReader>.SuppressWithResult(table.CreateDataReader()));
+        }
     }
 }

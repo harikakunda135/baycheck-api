@@ -1,7 +1,7 @@
 # BayCheck API
 
 BayCheck is a .NET 10 API for dealership service-bay safety inspections,
-corrective actions, store-level authorization, and immutable audit history.
+corrective actions, store-level authorization, and immutable audit history
 
 ## Features
 

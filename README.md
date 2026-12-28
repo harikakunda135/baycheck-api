@@ -50,6 +50,14 @@ dotnet ef database update `
   --startup-project src\BayCheck.Api
 ```
 
+Migrations include a demo store, memberships for the configured demo users,
+and fictional templates, inspections, and corrective actions. The workflow
+records are labeled as demo data; they do not represent real inspections or
+user actions. Migrations run on every database targeted, including deployed
+environments. The seed preserves existing records and stops on conflicts; its
+migration cannot be rolled back because audit events are append-only. Entra app
+roles must still be assigned separately.
+
 Start the API:
 
 ```powershell

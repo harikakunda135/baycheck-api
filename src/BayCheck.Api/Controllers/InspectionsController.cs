@@ -126,6 +126,8 @@ public sealed class InspectionsController(
                 .ToList(),
             CreatedByUser = user
         };
+        // The current user was loaded without tracking and already exists.
+        db.Attach(user);
         db.Inspections.Add(inspection);
         db.AuditEvents.Add(CreateAudit(
             inspection,

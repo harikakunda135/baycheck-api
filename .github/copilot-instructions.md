@@ -1,4 +1,4 @@
-# WorkLedger Conventions
+# BayCheck Conventions
 
 ## Architecture
 - Multi-tenant workflow & compliance portal. Keep domain names generic until renamed.

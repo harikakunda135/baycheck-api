@@ -1,0 +1,10 @@
+@BayCheck.Api_HostAddress = https://localhost:7273
+
+GET {{BayCheck.Api_HostAddress}}/openapi/v1.json
+Accept: application/json
+
+###
+
+GET {{BayCheck.Api_HostAddress}}/healthz
+
+###

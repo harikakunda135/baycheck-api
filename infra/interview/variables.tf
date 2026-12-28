@@ -1,4 +1,9 @@
 variable "prefix" {
+  type    = string
+  default = "baycheck"
+}
+
+variable "shared_prefix" {
   type = string
 }
 

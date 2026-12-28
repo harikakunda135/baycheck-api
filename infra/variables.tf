@@ -1,5 +1,6 @@
 variable "prefix" {
-  type = string
+  type    = string
+  default = "baycheck"
 }
 
 variable "env" {
@@ -7,9 +8,13 @@ variable "env" {
   default = "dev"
 }
 
-variable "location" {
+variable "shared_prefix" {
+  type = string
+}
+
+variable "shared_env" {
   type    = string
-  default = "centralus"
+  default = "dev"
 }
 
 variable "sql_admin_login" {

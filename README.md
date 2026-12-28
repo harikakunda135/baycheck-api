@@ -1,41 +1,39 @@
-# WorkLedger API
+# BayCheck API
 
-WorkLedger is a .NET API for tenant-scoped workflow templates, submissions,
-reviews, and audit history. It provides the live backend for the FlowLedger
-Angular application.
+BayCheck is a .NET 10 API for dealership service-bay safety inspections,
+corrective actions, store-level authorization, and immutable audit history.
 
 ## Features
 
-- Microsoft Entra ID authentication and role-based authorization
-- Tenant-scoped templates, submissions, and audit events
-- Dynamic submission payload validation and workflow state transitions
-- Draft creation, review decisions, and an append-only activity history
-- Idempotency keys for submission creation and concurrency conflict responses
+- Microsoft Entra ID authentication with BayCheck app roles
+- Organization isolation from the signed `tid` claim
+- Database-backed store membership authorization
+- Immutable template versions and ordered inspection items
+- Mobile checklist submission with atomic corrective-action creation
+- Assign, fix, independently verify, and reject workflows
+- Append-only audit events and row-version concurrency
+- Store dashboard and overdue-action queries
 
 ## Requirements
 
-- .NET 10 SDK or a newer compatible SDK with the .NET 10 runtime
-- SQL Server or Azure SQL database
-- A Microsoft Entra tenant and API app registration for authenticated requests
+- .NET 10 SDK
+- SQL Server or Azure SQL
+- A Microsoft Entra tenant, API app registration, SPA app registration, and
+  assigned BayCheck app roles
 
-## Build, test, and check formatting
-
-From the repository root:
+## Verify
 
 ```powershell
-dotnet restore WorkLedger.slnx
-dotnet build WorkLedger.slnx --no-restore
-dotnet test WorkLedger.slnx --no-build
-dotnet format WorkLedger.slnx --verify-no-changes --no-restore
+dotnet restore BayCheck.slnx
+dotnet build BayCheck.slnx --no-restore
+dotnet test BayCheck.slnx --no-build
+dotnet format BayCheck.slnx --verify-no-changes --no-restore
 ```
-
-`dotnet format` checks formatting and configured .NET analyzers; there is no
-separate lint command.
 
 ## Run locally
 
-Configure these values in your shell or a local secret store. Use a dedicated
-development database and never commit real credentials.
+Use a dedicated development database and configure no real secrets in committed
+files:
 
 ```powershell
 $env:Authentication__Authority = 'https://login.microsoftonline.com/<TENANT_ID>/v2.0'
@@ -44,56 +42,64 @@ $env:ConnectionStrings__DefaultConnection = '<SQL_SERVER_CONNECTION_STRING>'
 $env:Cors__AllowedOrigins__0 = 'http://localhost:4200'
 ```
 
-Apply the EF Core migrations to the development database before using the API.
-The migrations include fictional seed data, so review them before targeting an
-existing database. With the .NET 10 EF CLI installed:
+Apply the fresh BayCheck migration:
 
 ```powershell
-dotnet ef database update --project src\WorkLedger.Infrastructure --startup-project src\WorkLedger.Api
+dotnet ef database update `
+  --project src\BayCheck.Infrastructure `
+  --startup-project src\BayCheck.Api
 ```
 
-Then start the API:
+Start the API:
 
 ```powershell
-dotnet run --project src\WorkLedger.Api --launch-profile https
+dotnet run --project src\BayCheck.Api --launch-profile https
 ```
 
-The HTTPS launch profile listens on `https://localhost:7273`; `/healthz` checks
-database connectivity. Protected endpoints require an Entra access token and an
-appropriate application role. See [authentication setup](docs/authentication.md)
-for registration, roles, and the tenant model.
+The HTTPS profile listens on `https://localhost:7273`. `/healthz` checks database
+connectivity. Live users need both an Entra app role and an active
+`StoreMembership` before they can access store data.
 
-## API overview
+## API surface
 
-| Endpoint | Purpose |
+| Area | Representative endpoints |
 | --- | --- |
-| `GET /healthz` | Database readiness |
-| `GET`, `POST /api/tenants` | Read or create the current tenant |
-| `GET`, `POST /api/templates` | List or create workflow templates |
-| `GET`, `POST /api/submissions` | List or create submissions |
-| `GET /api/submissions/{id}` | Read a submission |
-| `PUT /api/submissions/{id}/draft` | Correct an owned draft or rejected submission |
-| `POST /api/submissions/{id}/transition` | Request a valid status transition |
-| `GET /api/submissions/{id}/audit` | Read a submission's activity |
-
-Submission states are Draft, Submitted, InReview, Approved, and Rejected.
-Permissions are enforced by the API, not by frontend visibility.
+| Identity/access | `GET /api/me`, `GET /api/stores` |
+| Administration | `POST /api/admin/stores`, store membership upsert |
+| Templates | List, create versions, and publish immutable versions |
+| Inspections | Create/save/submit inspection and read audit |
+| Corrective actions | List/detail, assign, fix, verify, reject, and read audit |
+| Dashboard | Store summary and overdue corrective actions |
 
 ## Deployment
 
-[`pipelines/`](pipelines/) contains the Azure DevOps build and deployment
-pipeline; [`infra/`](infra/) contains its Terraform configuration. Supply
-environment-specific authentication, database, and CORS settings through the
-deployment configuration. Review migration and infrastructure plans before
-applying them, and keep credentials and Terraform state private.
+`infra/` references the existing shared resource group, App Service Plan, and SQL
+logical server. It creates only BayCheck-specific Web App and Basic database
+resources. `infra/interview/` creates an independently destroyable interview
+environment.
+
+The pipeline expects a variable group named `baycheck-demo` with:
+
+- `azureSubscriptionId`, `azureTenantId`
+- `apiApplicationId`
+- `TF_PREFIX` and `TF_ENV` for shared WorkLedger resources
+- `TF_LOCATION`, `TF_STATE_STORAGE_ACCOUNT`
+- `SQL_ADMIN_LOGIN`, `SQL_ADMIN_PASSWORD`
+- `ALLOWED_ORIGINS`
+- `AZURE_SERVICE_CONNECTION`
+
+`TF_PREFIX` identifies shared resources; BayCheck application resources always
+use the separate `baycheck` prefix and a separate Terraform state key. Review
+the plan and resource names before enabling apply. The `destroyInterview`
+pipeline parameter only targets the interview database and Web App.
 
 ## Project structure
 
 ```text
-src/WorkLedger.Api/             HTTP endpoints, authentication, and middleware
-src/WorkLedger.Core/            Entities, contracts, validation, state machine
-src/WorkLedger.Infrastructure/  EF Core context and migrations
-tests/WorkLedger.Tests/         Focused API and domain tests
-infra/                          Azure infrastructure
-pipelines/                      Build and deployment pipeline
+src/BayCheck.Api/             HTTP endpoints, authentication, and middleware
+src/BayCheck.Core/            Entities, contracts, and workflow rules
+src/BayCheck.Infrastructure/  EF Core context and fresh BayCheck migrations
+tests/BayCheck.Tests/         Focused domain and authorization tests
+infra/                       Shared-resource-safe Azure infrastructure
+pipelines/                   Build, migration, deploy, and teardown pipeline
 ```

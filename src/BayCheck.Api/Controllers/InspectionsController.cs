@@ -1,0 +1,418 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using BayCheck.Api.Authentication;
+using BayCheck.Core;
+using BayCheck.Core.Entities;
+using BayCheck.Infrastructure;
+
+namespace BayCheck.Api.Controllers;
+
+[ApiController]
+[Route("api/inspections")]
+public sealed class InspectionsController(
+    BayCheckDbContext db,
+    IOrganizationContext currentUser,
+    IStoreAccessService storeAccess) : ControllerBase
+{
+    [HttpGet]
+    [Authorize(Policy = BayCheckAuthorization.Access)]
+    public async Task<ActionResult<IReadOnlyList<InspectionResponse>>> Get(
+        [FromQuery] Guid? storeId,
+        [FromQuery] InspectionStatus? status,
+        CancellationToken cancellationToken)
+    {
+        var memberships = await storeAccess.GetMembershipsAsync(cancellationToken);
+        var allowedStoreIds = memberships.Select(item => item.StoreId).ToArray();
+        if (storeId.HasValue && !allowedStoreIds.Contains(storeId.Value))
+            return Forbid();
+
+        var query = db.Inspections
+            .AsNoTracking()
+            .Include(inspection => inspection.CreatedByUser)
+            .Include(inspection => inspection.Answers)
+                .ThenInclude(answer => answer.CorrectiveAction)
+            .Where(inspection =>
+                allowedStoreIds.Contains(inspection.StoreId)
+                && (!storeId.HasValue || inspection.StoreId == storeId));
+        if (status.HasValue)
+            query = query.Where(inspection => inspection.Status == status.Value);
+
+        var inspections = await query
+            .OrderByDescending(inspection => inspection.StartedAt)
+            .ToListAsync(cancellationToken);
+
+        return Ok(inspections.Select(ToResponse).ToArray());
+    }
+
+    [HttpGet("{id:guid}")]
+    [Authorize(Policy = BayCheckAuthorization.Access)]
+    public async Task<ActionResult<InspectionResponse>> GetById(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var inspection = await LoadInspectionAsync(id, cancellationToken);
+        if (inspection is null)
+            return NotFound();
+        if (!await storeAccess.CanAccessStoreAsync(
+                inspection.StoreId,
+                BayCheckRole.Technician,
+                cancellationToken))
+        {
+            return NotFound();
+        }
+
+        return Ok(ToResponse(inspection));
+    }
+
+    [HttpPost]
+    [Authorize(Policy = BayCheckAuthorization.Access)]
+    public async Task<ActionResult<InspectionResponse>> Create(
+        CreateInspectionRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!await storeAccess.CanAccessStoreAsync(
+                request.StoreId,
+                BayCheckRole.Technician,
+                cancellationToken))
+        {
+            return Forbid();
+        }
+
+        var idempotencyKey = Request.Headers["Idempotency-Key"].FirstOrDefault()?.Trim();
+        if (!string.IsNullOrWhiteSpace(idempotencyKey))
+        {
+            var existing = await LoadInspectionByKeyAsync(idempotencyKey, cancellationToken);
+            if (existing is not null)
+                return Ok(ToResponse(existing));
+        }
+
+        var user = await storeAccess.GetCurrentUserAsync(cancellationToken);
+        if (user is null)
+            return Forbid();
+
+        var version = await db.TemplateVersions
+            .Include(item => item.Items)
+            .FirstOrDefaultAsync(
+                item =>
+                    item.Id == request.TemplateVersionId
+                    && item.Status == TemplateVersionStatus.Published,
+                cancellationToken);
+        if (version is null)
+            return Conflict(new ProblemDetails
+            {
+                Title = "Template version unavailable",
+                Detail = "The selected checklist must be a published version."
+            });
+
+        var inspection = new Inspection
+        {
+            OrganizationId = currentUser.OrganizationId,
+            StoreId = request.StoreId,
+            TemplateVersionId = version.Id,
+            CreatedByUserId = user.Id,
+            IdempotencyKey = string.IsNullOrWhiteSpace(idempotencyKey) ? null : idempotencyKey,
+            Answers = version.Items
+                .OrderBy(item => item.DisplayOrder)
+                .Select(item => new InspectionAnswer
+                {
+                    OrganizationId = currentUser.OrganizationId,
+                    TemplateItemId = item.Id,
+                    QuestionSnapshot = item.Question,
+                    SeveritySnapshot = item.DefaultSeverity,
+                    DisplayOrderSnapshot = item.DisplayOrder
+                })
+                .ToList(),
+            CreatedByUser = user
+        };
+        db.Inspections.Add(inspection);
+        db.AuditEvents.Add(CreateAudit(
+            inspection,
+            "Created",
+            currentUser.ActorUserId!,
+            new { inspection.StoreId, inspection.TemplateVersionId }));
+
+        await db.SaveChangesAsync(cancellationToken);
+        return CreatedAtAction(nameof(GetById), new { id = inspection.Id }, ToResponse(inspection));
+    }
+
+    [HttpPut("{id:guid}/answers")]
+    [Authorize(Policy = BayCheckAuthorization.Access)]
+    public async Task<ActionResult<InspectionResponse>> SaveAnswers(
+        Guid id,
+        SaveInspectionAnswersRequest request,
+        CancellationToken cancellationToken)
+    {
+        var inspection = await LoadInspectionAsync(id, cancellationToken);
+        if (inspection is null)
+            return NotFound();
+        if (!await CanEditOwnInspectionAsync(inspection, cancellationToken))
+            return Forbid();
+        if (inspection.Status != InspectionStatus.Draft)
+        {
+            return Conflict(new ProblemDetails
+            {
+                Title = "Inspection is submitted",
+                Detail = "Answers cannot be changed after an inspection is submitted."
+            });
+        }
+
+        var duplicateItem = request.Answers
+            .GroupBy(answer => answer.TemplateItemId)
+            .FirstOrDefault(group => group.Count() > 1);
+        if (duplicateItem is not null)
+        {
+            return ValidationProblem(new ValidationProblemDetails(new Dictionary<string, string[]>
+            {
+                ["answers"] = ["Each checklist item can be supplied at most once."]
+            }));
+        }
+
+        var validItemIds = inspection.Answers.Select(answer => answer.TemplateItemId).ToHashSet();
+        if (request.Answers.Any(answer => !validItemIds.Contains(answer.TemplateItemId)))
+        {
+            return ValidationProblem(new ValidationProblemDetails(new Dictionary<string, string[]>
+            {
+                ["answers"] = ["One or more answers do not belong to this inspection's template."]
+            }));
+        }
+
+        foreach (var answerRequest in request.Answers)
+        {
+            var answer = inspection.Answers.Single(item =>
+                item.TemplateItemId == answerRequest.TemplateItemId);
+            if (answerRequest.Passed.HasValue && answerRequest.NotApplicable)
+            {
+                return ValidationProblem(new ValidationProblemDetails(new Dictionary<string, string[]>
+                {
+                    ["answers"] = ["An answer cannot be both passed/failed and not applicable."]
+                }));
+            }
+
+            answer.Passed = answerRequest.Passed;
+            answer.NotApplicable = answerRequest.NotApplicable;
+            answer.Note = string.IsNullOrWhiteSpace(answerRequest.Note)
+                ? null
+                : answerRequest.Note.Trim();
+        }
+
+        db.AuditEvents.Add(CreateAudit(
+            inspection,
+            "DraftSaved",
+            currentUser.ActorUserId!,
+            new { AnswerCount = request.Answers.Count }));
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(ToResponse(inspection));
+    }
+
+    [HttpPost("{id:guid}/submit")]
+    [Authorize(Policy = BayCheckAuthorization.Access)]
+    public async Task<ActionResult<InspectionResponse>> Submit(
+        Guid id,
+        SubmitInspectionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var inspection = await LoadInspectionAsync(id, cancellationToken);
+        if (inspection is null)
+            return NotFound();
+        if (!await CanEditOwnInspectionAsync(inspection, cancellationToken))
+            return Forbid();
+        if (inspection.Status == InspectionStatus.Submitted)
+            return Ok(ToResponse(inspection));
+
+        if (!SetRowVersion(request.RowVersion, inspection))
+        {
+            return ValidationProblem(new ValidationProblemDetails(new Dictionary<string, string[]>
+            {
+                ["rowVersion"] = ["RowVersion must be a valid concurrency token."]
+            }));
+        }
+
+        var invalidAnswers = inspection.Answers
+            .Where(answer => !answer.Passed.HasValue && !answer.NotApplicable)
+            .Select(answer => answer.QuestionSnapshot)
+            .ToArray();
+        if (invalidAnswers.Length > 0)
+        {
+            return ValidationProblem(new ValidationProblemDetails(new Dictionary<string, string[]>
+            {
+                ["answers"] = ["Every checklist item must be answered before submission."]
+            }));
+        }
+
+        var failedWithoutNote = inspection.Answers.Any(answer =>
+            answer.Passed == false && string.IsNullOrWhiteSpace(answer.Note));
+        if (failedWithoutNote)
+        {
+            return ValidationProblem(new ValidationProblemDetails(new Dictionary<string, string[]>
+            {
+                ["answers"] = ["Failed checklist items require a note."]
+            }));
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        inspection.Status = InspectionStatus.Submitted;
+        inspection.SubmittedAt = now;
+        foreach (var answer in inspection.Answers.Where(item => item.Passed == false))
+        {
+            if (answer.CorrectiveAction is not null)
+                continue;
+
+            var action = new CorrectiveAction
+            {
+                OrganizationId = currentUser.OrganizationId,
+                StoreId = inspection.StoreId,
+                InspectionAnswerId = answer.Id,
+                Severity = answer.SeveritySnapshot,
+                DueDate = DefaultDueDate(answer.SeveritySnapshot, now),
+                Store = inspection.Store
+            };
+            db.CorrectiveActions.Add(action);
+            answer.CorrectiveAction = action;
+        }
+
+        db.AuditEvents.Add(CreateAudit(
+            inspection,
+            "Submitted",
+            currentUser.ActorUserId!,
+            new
+            {
+                FailedItems = inspection.Answers.Count(answer => answer.Passed == false),
+                inspection.SubmittedAt
+            }));
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(ToResponse(inspection));
+    }
+
+    [HttpGet("{id:guid}/audit")]
+    [Authorize(Policy = BayCheckAuthorization.Access)]
+    public async Task<ActionResult<IReadOnlyList<AuditEventResponse>>> GetAudit(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var inspection = await db.Inspections
+            .AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (inspection is null)
+            return NotFound();
+        if (!await storeAccess.CanAccessStoreAsync(
+                inspection.StoreId,
+                BayCheckRole.Technician,
+                cancellationToken))
+        {
+            return NotFound();
+        }
+
+        var audit = await db.AuditEvents
+            .AsNoTracking()
+            .Where(item =>
+                item.EntityType == nameof(Inspection)
+                && item.EntityId == id.ToString())
+            .OrderByDescending(item => item.OccurredAt)
+            .Select(item => new AuditEventResponse(
+                item.Id,
+                item.StoreId,
+                item.EntityType,
+                item.EntityId,
+                item.Action,
+                item.ActorUserId,
+                item.SummaryJson,
+                item.OccurredAt))
+            .ToListAsync(cancellationToken);
+        return Ok(audit);
+    }
+
+    private async Task<Inspection?> LoadInspectionAsync(
+        Guid id,
+        CancellationToken cancellationToken) =>
+        await db.Inspections
+            .Include(item => item.Store)
+            .Include(item => item.CreatedByUser)
+            .Include(item => item.Answers)
+                .ThenInclude(answer => answer.CorrectiveAction)
+            .FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
+
+    private async Task<Inspection?> LoadInspectionByKeyAsync(
+        string idempotencyKey,
+        CancellationToken cancellationToken) =>
+        await db.Inspections
+            .AsNoTracking()
+            .Include(item => item.CreatedByUser)
+            .Include(item => item.Answers)
+                .ThenInclude(answer => answer.CorrectiveAction)
+            .FirstOrDefaultAsync(item => item.IdempotencyKey == idempotencyKey, cancellationToken);
+
+    private async Task<bool> CanEditOwnInspectionAsync(
+        Inspection inspection,
+        CancellationToken cancellationToken)
+    {
+        var user = await storeAccess.GetCurrentUserAsync(cancellationToken);
+        return user is not null
+            && inspection.CreatedByUserId == user.Id
+            && await storeAccess.CanAccessStoreAsync(
+                inspection.StoreId,
+                BayCheckRole.Technician,
+                cancellationToken);
+    }
+
+    private AuditEvent CreateAudit(
+        Inspection inspection,
+        string action,
+        string actorUserId,
+        object summary) => new()
+        {
+            OrganizationId = currentUser.OrganizationId,
+            StoreId = inspection.StoreId,
+            EntityType = nameof(Inspection),
+            EntityId = inspection.Id.ToString(),
+            Action = action,
+            ActorUserId = actorUserId,
+            SummaryJson = JsonSerializer.Serialize(summary)
+        };
+
+    private static InspectionResponse ToResponse(Inspection inspection) => new(
+        inspection.Id,
+        inspection.StoreId,
+        inspection.TemplateVersionId,
+        inspection.CreatedByUser.DisplayName,
+        inspection.Status,
+        inspection.StartedAt,
+        inspection.SubmittedAt,
+        inspection.Answers.OrderBy(answer => answer.DisplayOrderSnapshot).Select(answer =>
+            new InspectionAnswerResponse(
+                answer.Id,
+                answer.TemplateItemId,
+                answer.QuestionSnapshot,
+                answer.SeveritySnapshot,
+                answer.DisplayOrderSnapshot,
+                answer.Passed,
+                answer.NotApplicable,
+                answer.Note,
+                answer.CorrectiveAction?.Id)).ToArray(),
+        Convert.ToBase64String(inspection.RowVersion));
+
+    private static DateOnly DefaultDueDate(Severity severity, DateTimeOffset now) =>
+        DateOnly.FromDateTime(now.UtcDateTime).AddDays(severity switch
+        {
+            Severity.High => 1,
+            Severity.Medium => 7,
+            _ => 14
+        });
+
+    private bool SetRowVersion(string rowVersion, Inspection inspection)
+    {
+        try
+        {
+            var bytes = Convert.FromBase64String(rowVersion);
+            if (bytes.Length == 0)
+                return false;
+            db.Entry(inspection).Property(item => item.RowVersion).OriginalValue = bytes;
+            return true;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+}

@@ -3,16 +3,16 @@ locals {
 }
 
 data "azurerm_resource_group" "shared" {
-  name = "rg-${var.prefix}-${var.base_env}"
+  name = "rg-${var.shared_prefix}-${var.base_env}"
 }
 
 data "azurerm_service_plan" "shared" {
-  name                = "asp-${var.prefix}-${var.base_env}"
+  name                = "asp-${var.shared_prefix}-${var.base_env}"
   resource_group_name = data.azurerm_resource_group.shared.name
 }
 
 data "azurerm_mssql_server" "shared" {
-  name                = "sql-${var.prefix}-${var.base_env}"
+  name                = "sql-${var.shared_prefix}-${var.base_env}"
   resource_group_name = data.azurerm_resource_group.shared.name
 }
 

@@ -11,27 +11,23 @@ parameters:
     default: false
 
 variables:
-  - group: workledger-demo
+  - group: baycheck-demo
   - name: buildConfiguration
     value: 'Release'
   - name: dotNetVersion
     value: '10.x'
   - name: projectPath
-    value: 'src/WorkLedger.Api/WorkLedger.Api.csproj'
+    value: 'src/BayCheck.Api/BayCheck.Api.csproj'
   - name: testProjectPath
-    value: 'tests/WorkLedger.Tests/WorkLedger.Tests.csproj'
+    value: 'tests/BayCheck.Tests/BayCheck.Tests.csproj'
   - name: startupProjectPath
-    value: 'src/WorkLedger.Api/WorkLedger.Api.csproj'
+    value: 'src/BayCheck.Api/BayCheck.Api.csproj'
   - name: migrationProjectPath
-    value: 'src/WorkLedger.Infrastructure/WorkLedger.Infrastructure.csproj'
+    value: 'src/BayCheck.Infrastructure/BayCheck.Infrastructure.csproj'
   - name: terraformServiceConnection
-    value: 'workledger-demo-azure-wif-mg'
-  - name: azureSubscriptionId
-    value: '1ca9dbca-345c-4f24-af6f-f197efb31349'
-  - name: azureTenantId
-    value: '7ada774b-a422-4f34-b1f7-f9b5d8e749e9'
-  - name: apiApplicationId
-    value: 'f34aadcf-7dd4-4b70-aa79-83351017c9e0'
+    value: 'baycheck-demo-azure-wif-mg'
+  - name: appPrefix
+    value: 'baycheck'
 
 stages:
   - stage: BuildAndTest
@@ -150,7 +146,7 @@ stages:
                 state_resource_group="rg-${TF_PREFIX}-tfstate-${TF_ENV}"
                 state_container="tfstate"
                 bootstrap_key="bootstrap-${TF_ENV}.tfstate"
-                infrastructure_key="workledger-${TF_ENV}.tfstate"
+                infrastructure_key="baycheck-${TF_ENV}.tfstate"
 
                 echo "Checking ARM visibility for active subscription '${active_subscription_id}'."
                 az rest \
@@ -245,7 +241,9 @@ stages:
                   -backend-config="container_name=${state_container}" \
                   -backend-config="key=${infrastructure_key}"
                 terraform validate
-                terraform plan -input=false -out="${AGENT_TEMPDIRECTORY}/infrastructure.tfplan"
+                terraform plan -input=false \
+                  -var="prefix=${BAYCHECK_APP_PREFIX}" \
+                  -out="${AGENT_TEMPDIRECTORY}/infrastructure.tfplan"
                 terraform apply -input=false -auto-approve "${AGENT_TEMPDIRECTORY}/infrastructure.tfplan"
             env:
               TF_PREFIX: $(TF_PREFIX)
@@ -258,6 +256,9 @@ stages:
               AZURE_TENANT_ID: $(azureTenantId)
               TF_VAR_prefix: $(TF_PREFIX)
               TF_VAR_env: $(TF_ENV)
+              TF_VAR_shared_prefix: $(TF_PREFIX)
+              TF_VAR_shared_env: $(TF_ENV)
+              BAYCHECK_APP_PREFIX: $(appPrefix)
               TF_VAR_location: $(TF_LOCATION)
               TF_VAR_state_storage_account_name: $(TF_STATE_STORAGE_ACCOUNT)
               TF_VAR_sql_admin_login: $(SQL_ADMIN_LOGIN)
@@ -356,7 +357,7 @@ stages:
                   -backend-config="resource_group_name=${state_resource_group}" \
                   -backend-config="storage_account_name=${TF_STATE_STORAGE_ACCOUNT}" \
                   -backend-config="container_name=tfstate" \
-                  -backend-config="key=workledger-interview.tfstate"
+                  -backend-config="key=baycheck-interview.tfstate"
                 terraform validate
 
                 if [[ "${DESTROY_INTERVIEW,,}" == "true" ]]; then
@@ -374,7 +375,8 @@ stages:
               AZURE_SUBSCRIPTION_ID: $(azureSubscriptionId)
               AZURE_TENANT_ID: $(azureTenantId)
               DESTROY_INTERVIEW: ${{ parameters.destroyInterview }}
-              TF_VAR_prefix: $(TF_PREFIX)
+              TF_VAR_prefix: $(appPrefix)
+              TF_VAR_shared_prefix: $(TF_PREFIX)
               TF_VAR_base_env: $(TF_ENV)
               TF_VAR_sql_admin_login: $(SQL_ADMIN_LOGIN)
               TF_VAR_sql_admin_password: $(SQL_ADMIN_PASSWORD)
@@ -401,11 +403,11 @@ stages:
               : "${SQL_ADMIN_PASSWORD:?Set the secret SQL_ADMIN_PASSWORD pipeline variable}"
 
               if [[ "$BUILD_SOURCEBRANCH" == "refs/heads/main" ]]; then
-                target_app="app-${TF_PREFIX}-api-${TF_ENV}"
-                sql_database="sqldb-${TF_PREFIX}-${TF_ENV}"
+                target_app="app-${BAYCHECK_APP_PREFIX}-api-${TF_ENV}"
+                sql_database="sqldb-${BAYCHECK_APP_PREFIX}-${TF_ENV}"
               elif [[ "$BUILD_SOURCEBRANCH" == refs/heads/demo/* ]]; then
-                target_app="app-${TF_PREFIX}-api-interview"
-                sql_database="sqldb-${TF_PREFIX}-interview"
+                target_app="app-${BAYCHECK_APP_PREFIX}-api-interview"
+                sql_database="sqldb-${BAYCHECK_APP_PREFIX}-interview"
               else
                 echo "Unsupported deployment branch: ${BUILD_SOURCEBRANCH}" >&2
                 exit 1
@@ -424,6 +426,7 @@ stages:
             env:
               BUILD_SOURCEBRANCH: $(Build.SourceBranch)
               TF_PREFIX: $(TF_PREFIX)
+              BAYCHECK_APP_PREFIX: $(appPrefix)
               TF_ENV: $(TF_ENV)
               SQL_ADMIN_LOGIN: $(SQL_ADMIN_LOGIN)
               SQL_ADMIN_PASSWORD: $(SQL_ADMIN_PASSWORD)

@@ -1,63 +1,81 @@
 # Authentication and authorization
 
-Microsoft Entra ID authenticates callers, and role policies determine which
-actions they can perform. The request flow is:
+Microsoft Entra ID authenticates callers. BayCheck then requires two independent
+checks:
 
-1. The client signs in with Entra ID and sends an access token.
-2. JWT bearer middleware validates the token; the controller's authorization policy checks its role.
-3. `ITenantContext` reads the validated `tid` claim. EF Core query filters scope templates, submissions, and audit events to that tenant.
-4. Controllers validate the request and persist explicit DTO-backed operations. Writes record the token's `oid` as the actor.
+1. The access token has an appropriate BayCheck app role.
+2. The signed Entra object ID has an active store membership with sufficient
+   database role.
 
-## Register the API
+The signed `tid` claim determines the organization; the signed `oid` (or `sub`)
+claim determines the actor.
 
-1. In the existing Entra workforce tenant, create a single-tenant app registration for WorkLedger API.
-2. Under **Expose an API**, set its Application ID URI to `api://<API_CLIENT_ID>` and add a delegated scope named `access_as_user`.
-3. Add app roles with these exact values and allow assignment to users/groups:
-   - `WorkLedger.Reader`
-   - `WorkLedger.Writer`
-   - `WorkLedger.Reviewer`
-   - `WorkLedger.Admin`
-4. Assign the appropriate role to each user on the API's Enterprise application.
-5. Configure these app settings for the API:
-   - `Authentication__Authority=https://login.microsoftonline.com/<TENANT_ID>/v2.0`
-   - `Authentication__Audience=<API_CLIENT_ID>`
+## Reusing or separating registrations
 
-For v2.0 access tokens, `aud` is the API's client ID (GUID), so configure the audience as that GUID. The client still requests the API scope using its Application ID URI. See [Microsoft's access token claims reference](https://learn.microsoft.com/entra/identity-platform/access-token-claims-reference).
+For local development, the existing WorkLedger API and SPA registrations can be
+reused temporarily if their API scope and redirect URIs are configured for
+BayCheck. This shares role assignments and token audience with WorkLedger, so it
+is only a development shortcut.
 
-The API rejects startup if either setting is missing. Terraform owns App Service settings in this project, so supply both values through the pipeline rather than relying on portal-only settings that a later Terraform apply can remove.
+For a public or durable demo, create separate BayCheck API and SPA registrations.
 
-The deployment pipeline supplies the tenant-specific authority using
-`azureTenantId` and the API audience using `apiApplicationId`.
+## API roles
 
-## Get a token as a client
+Add these app-role values to the API registration:
 
-Register a separate client application and grant it the API's `access_as_user` delegated permission. For a browser app or Postman, use the OAuth 2.0 authorization-code flow with PKCE; do not create or share a static bearer token. The user signs in to Entra, and the client requests a token for:
+- `BayCheck.Technician`
+- `BayCheck.Manager`
+- `BayCheck.Admin`
+
+Assign them to users/groups through the API Enterprise application.
+
+The API policies check:
+
+- Technician or above: inspect and read assigned stores
+- Manager or above: assign, verify, or reject actions
+- Admin: manage organization stores and templates
+
+An Entra Admin role does not grant implicit store access. Store reads and
+mutations still require an active database membership.
+
+## Configure the API
 
 ```text
-api://<API_CLIENT_ID>/access_as_user
+Authentication__Authority=https://login.microsoftonline.com/<TENANT_ID>/v2.0
+Authentication__Audience=<API_APPLICATION_ID>
 ```
 
-Send the issued access token as `Authorization: Bearer <access-token>`. Entra controls token signing and lifetime; the API validates issuer, signature, audience, expiry, tenant claim, and app-role claims using Entra's OpenID Connect metadata.
+For v2 access tokens, the `aud` claim is normally the API client ID. The SPA
+requests:
 
-Expected authorization behavior:
+```text
+api://<API_APPLICATION_ID>/access_as_user
+```
 
-- No token: `401 Unauthorized`.
-- Valid token without a required role: `403 Forbidden`.
-- Reader: can list/read templates and submissions.
-- Writer: can create templates/submissions and submit their own drafts for review.
-- Writer: can correct and reopen their own rejected submissions, then submit them again.
-- Reviewer: can move submitted submissions through review and make decisions.
-- Admin: can create a WorkLedger tenant.
+## Store memberships
 
-The API ignores `X-Tenant-Id` and user IDs in request bodies. The signed `tid` claim scopes EF Core queries; the signed `oid` (or `sub`) claim is recorded as the actor in audit events.
+The API derives the organization and actor from validated claims. It does not
+trust organization, store, or user identity supplied in a header or body.
 
-## Demo boundary and production design
+An administrator creates a store and then upserts an active membership with:
 
-One Entra directory maps to one WorkLedger tenant (`Tenant.Id == tid`). Create
-that tenant once with a user assigned `WorkLedger.Admin`. For a production SaaS
-supporting multiple customer directories, validate multi-tenant issuers and
-resolve the user's `(tid, oid)` to an explicit tenant membership and role in
-application data; do not treat an unverified header or arbitrary token claim as
-tenant membership. Use authorization-code + PKCE for user-facing clients and
-managed identity or certificate-based client credentials for trusted services.
-Never distribute reusable access tokens or client secrets.
+- Entra object ID
+- display name/email
+- store-specific `Technician`, `Manager`, or `Admin` role
+
+Removing or deactivating that membership immediately prevents the user from
+reading that store's inspections, actions, attachments, audit data, or dashboard.
+
+## Expected responses
+
+- No/malformed token: `401 Unauthorized`
+- Valid token without required Entra role: `403 Forbidden`
+- Valid role without active store membership: `403` or hidden `404`
+- Invalid workflow transition: `409 Conflict`
+- Stale concurrency token: `409 Conflict`
+
+## Demo boundary
+
+The UI's explicitly selected demo mode is in-memory and does not send API calls
+or bearer tokens. Live mode uses authorization-code + PKCE. Never commit a token,
+client secret, database credential, or deployment token.

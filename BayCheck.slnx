@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/BayCheck.Api/BayCheck.Api.csproj" />
+  <Project Path="src/BayCheck.Core/BayCheck.Core.csproj" />
+  <Project Path="src/BayCheck.Infrastructure/BayCheck.Infrastructure.csproj" />
+  <Project Path="tests/BayCheck.Tests/BayCheck.Tests.csproj" />
+</Solution>

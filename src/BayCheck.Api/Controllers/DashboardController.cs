@@ -73,15 +73,15 @@ public sealed class DashboardController(
         }
 
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        var actions = await db.CorrectiveActions
+        var query = db.CorrectiveActions
             .AsNoTracking()
             .Include(action => action.InspectionAnswer)
             .Include(action => action.AssignedToUser)
             .Where(action =>
                 action.StoreId == storeId
                 && action.Status != CorrectiveActionStatus.Verified
-                && action.DueDate < today)
-            .OrderByDescending(action => action.Severity)
+                && action.DueDate < today);
+        var actions = await CorrectiveActionOrdering.BySeverityDescending(query)
             .ThenBy(action => action.DueDate)
             .ToListAsync(cancellationToken);
 

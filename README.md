@@ -54,13 +54,12 @@ dotnet ef database update `
   --startup-project src\BayCheck.Api
 ```
 
-Migrations include a demo store, memberships for the configured demo users,
-and fictional templates, inspections, and corrective actions. The workflow
-records are labeled as demo data; they do not represent real inspections or
-user actions. Migrations run on every database targeted, including deployed
-environments. The seed preserves existing records and stops on conflicts; its
-migration cannot be rolled back because audit events are append-only. Entra app
-roles must still be assigned separately.
+The demo-seed migration source has been removed. A fresh database receives the
+schema but no demo store, memberships, templates, inspections, or corrective
+actions. Databases that already applied the seed retain their existing demo
+rows and migration history; removing the source file does not delete them.
+Create demo data separately and explicitly if a fresh live-demo database needs
+it. Entra app roles must still be assigned separately.
 
 Start the API:
 
@@ -88,6 +87,19 @@ description can be changed while it has only one draft version. Reload after a
 conflict; published and retired versions cannot be edited. Inspection answers
 use their published template item's response type, including for existing
 drafts, so pass/fail-only items cannot be marked not applicable.
+
+## Known limitations
+
+- Saving inspection answers does not require the inspection row version. A
+  concurrent save can race with submission; add a row-version request contract
+  and a SQL Server-backed concurrency test before relying on this workflow.
+- Updating a membership for an existing user also sets that user's `IsActive`
+  flag to true. User reactivation should be a separate, explicit operation.
+- The API uses SQL administrator credentials from Terraform configuration.
+  Replace these with a least-privileged database identity before production.
+- Authorization checks the tenant and app-role claims but does not require a
+  delegated API scope. Require the configured scope if app-only tokens should
+  not access the API.
 
 ## Deployment
 

@@ -43,8 +43,7 @@ public sealed class CorrectiveActionsController(
             query = query.Where(action =>
                 action.Status != CorrectiveActionStatus.Verified && action.DueDate < today);
 
-        var actions = await query
-            .OrderByDescending(action => action.Severity)
+        var actions = await CorrectiveActionOrdering.BySeverityDescending(query)
             .ThenBy(action => action.DueDate)
             .ToListAsync(cancellationToken);
         return Ok(actions.Select(ToResponse).ToArray());

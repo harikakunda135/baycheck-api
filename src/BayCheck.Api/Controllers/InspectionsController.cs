@@ -185,6 +185,22 @@ public sealed class InspectionsController(
             });
         }
 
+        if (!SetRowVersion(request.RowVersion, inspection))
+        {
+            return ValidationProblem(new ValidationProblemDetails(new Dictionary<string, string[]>
+            {
+                ["rowVersion"] = ["RowVersion must be a valid concurrency token."]
+            }));
+        }
+        if (!db.Entry(inspection).Property(item => item.RowVersion).OriginalValue.SequenceEqual(inspection.RowVersion))
+        {
+            return Conflict(new ProblemDetails
+            {
+                Title = "Inspection changed",
+                Detail = "Reload the inspection before saving answers."
+            });
+        }
+
         var duplicateItem = request.Answers
             .GroupBy(answer => answer.TemplateItemId)
             .FirstOrDefault(group => group.Count() > 1);
@@ -234,6 +250,7 @@ public sealed class InspectionsController(
                 : answerRequest.Note.Trim();
         }
 
+        db.Entry(inspection).Property(item => item.Status).IsModified = true;
         db.AuditEvents.Add(CreateAudit(
             inspection,
             "DraftSaved",
@@ -476,8 +493,10 @@ public sealed class InspectionsController(
             _ => 14
         });
 
-    private bool SetRowVersion(string rowVersion, Inspection inspection)
+    private bool SetRowVersion(string? rowVersion, Inspection inspection)
     {
+        if (string.IsNullOrWhiteSpace(rowVersion))
+            return false;
         try
         {
             var bytes = Convert.FromBase64String(rowVersion);

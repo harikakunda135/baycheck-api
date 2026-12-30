@@ -83,7 +83,7 @@ public sealed record InspectionAnswerRequest(
     bool NotApplicable,
     string? Note);
 
-public sealed record SaveInspectionAnswersRequest(IReadOnlyList<InspectionAnswerRequest> Answers);
+public sealed record SaveInspectionAnswersRequest(IReadOnlyList<InspectionAnswerRequest> Answers, string RowVersion);
 
 public sealed record SubmitInspectionRequest(string RowVersion);
 

@@ -87,12 +87,14 @@ description can be changed while it has only one draft version. Reload after a
 conflict; published and retired versions cannot be edited. Inspection answers
 use their published template item's response type, including for existing
 drafts, so pass/fail-only items cannot be marked not applicable.
+Saving inspection answers requires the `rowVersion` from the last inspection
+response. Conflicts return `409` and require reloading the inspection. Existing
+clients must send this new field; coordinate UI and API deployment.
 
 ## Known limitations
 
-- Saving inspection answers does not require the inspection row version. A
-  concurrent save can race with submission; add a row-version request contract
-  and a SQL Server-backed concurrency test before relying on this workflow.
+- SQL Server-backed integration tests are still needed to verify row-version
+  concurrency and transactional rollback against the deployed provider.
 - Updating a membership for an existing user also sets that user's `IsActive`
   flag to true. User reactivation should be a separate, explicit operation.
 - The API uses SQL administrator credentials from Terraform configuration.
